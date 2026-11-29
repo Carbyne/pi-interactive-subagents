@@ -175,6 +175,31 @@ export function sendCommand(surface: string, command: string): void {
  *
  * Returns the script path.
  */
+/**
+ * Force a multi-line string to be inert as a bash comment block.
+ *
+ * `sendLongCommand` writes the preamble into a real script that is executed with
+ * `bash <path>`, so any caller-supplied value containing a newline used to close
+ * the comment and inject a command — e.g. a `subagent` call with
+ * `name: "x\nrm -rf ~"` produced live shell in the parent's pane, which meant the
+ * `subagent` tool doubled as an escape from a `safe_bash`-only tool list.
+ *
+ * Every line is stripped of control characters and prefixed with `#` unless it
+ * already is a comment, so the preamble can only ever be a comment block.
+ */
+export function sanitizeScriptPreamble(preamble: string): string {
+  return preamble
+    .split(/\r?\n/)
+    .map((line) => {
+      // Remove NUL and other control chars that could terminate a comment or
+      // confuse the parser; keep tabs/spaces.
+      const clean = line.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
+      const trimmedEnd = clean.replace(/\s+$/, "");
+      return trimmedEnd.startsWith("#") ? trimmedEnd : `# ${trimmedEnd}`;
+    })
+    .join("\n");
+}
+
 export function sendLongCommand(
   surface: string,
   command: string,
@@ -191,7 +216,10 @@ export function sendLongCommand(
 
   const scriptParts = ["#!/bin/bash"];
   if (options?.scriptPreamble) {
-    scriptParts.push(options.scriptPreamble.trimEnd());
+    // Sanitised here, at the sink: callers build the preamble from user- and
+    // agent-supplied values (name, surface, session paths), so a newline in any
+    // of them would otherwise inject a command into an executed script.
+    scriptParts.push(sanitizeScriptPreamble(options.scriptPreamble));
   }
   scriptParts.push(command);
 

@@ -9,34 +9,8 @@ import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { createBashTool } from "@mariozechner/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 
-const DANGEROUS_PATTERNS = [
-	/\brm\s+(-[a-zA-Z]*f[a-zA-Z]*\s+)?(-[a-zA-Z]*r[a-zA-Z]*\s+)?(\/|~\/?\s|~\/?\b)/,
-	/\brm\s+(-[a-zA-Z]*r[a-zA-Z]*\s+)?(-[a-zA-Z]*f[a-zA-Z]*\s+)?(\/|~\/?\s|~\/?\b)/,
-	/\bsudo\b/,
-	/\bmkfs\b/,
-	/\bdd\s+if=/,
-	/:\(\)\s*\{\s*:\|:&\s*\}\s*;:/,
-	/>\s*\/dev\/[sh]d[a-z]/,
-	/\bchmod\s+(-[a-zA-Z]+\s+)?777\s+\//,
-	/\bchown\s+(-[a-zA-Z]+\s+)?root/,
-	/\bcurl\s.*\|\s*(ba)?sh/,
-	/\bwget\s.*\|\s*(ba)?sh/,
-	/\bshutdown\b/,
-	/\breboot\b/,
-	/\binit\s+0\b/,
-	/\bkill\s+-9\s+1\b/,
-	/\bkillall\b/,
-];
-
-function isDangerous(command: string): string | null {
-	const normalized = command.replace(/\\\n/g, " ");
-	for (const pattern of DANGEROUS_PATTERNS) {
-		if (pattern.test(normalized)) {
-			return `Command blocked by safe_bash: matches dangerous pattern ${pattern}`;
-		}
-	}
-	return null;
-}
+export { dangerReason } from "./safe-bash-policy.ts";
+import { dangerReason } from "./safe-bash-policy.ts";
 
 export default function (pi: ExtensionAPI) {
 	const bashTool = createBashTool(process.cwd());
@@ -53,11 +27,15 @@ export default function (pi: ExtensionAPI) {
 			),
 		}),
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
-			const danger = isDangerous(params.command);
+			const danger = dangerReason(params.command);
 			if (danger) {
 				throw new Error(danger);
 			}
-			return bashTool.execute(toolCallId, params, signal, onUpdate);
+			// ctx MUST be forwarded: pi's bash tool resolves the working directory and
+			// session environment from it (`ctx?.cwd || cwd`, core/tools/bash.js).
+			// Omitting it ran every safe_bash command in the directory captured by
+			// createBashTool() at extension load and skipped the session environment.
+			return bashTool.execute(toolCallId, params, signal, onUpdate, ctx);
 		},
 	});
 }
